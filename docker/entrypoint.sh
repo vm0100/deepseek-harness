@@ -1,7 +1,7 @@
 #!/bin/sh
 set -eu
 
-BIN="/opt/deepseek-harness/lib/bin.js"
+BIN="/opt/deepseek-harness/node_modules/@deepseek-ai/dsh/lib/bin.js"
 
 if [ "$#" -eq 0 ]; then
   set -- web
