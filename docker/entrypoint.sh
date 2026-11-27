@@ -31,7 +31,7 @@ resolve_container_ipv4() {
         ;;
     esac
   done
-  printf '%s' "127.0.0.1"
+  node -e "const os=require('node:os');for(const ifs of Object.values(os.networkInterfaces())){for(const i of ifs||[]){if(i.family==='IPv4'&&!i.internal){process.stdout.write(i.address);process.exit(0)}}}process.stdout.write('127.0.0.1')"
 }
 
 if [ "$1" = "web" ]; then

@@ -87,16 +87,7 @@ RUN --mount=type=cache,id=dsh-pnpm-store,target=/pnpm/store \
     && find /opt/deepseek-harness/node_modules/@deepseek-ai -path '*/src/*' -type f \( -name '*.ts' -o -name '*.tsx' \) -delete \
     && rm -rf /opt/deepseek-harness/tests /opt/deepseek-harness/node_modules/.modules.yaml /opt/deepseek-harness/node_modules/.pnpm-workspace-state-v1.json \
     && if [ -d /opt/deepseek-harness/src ]; then find /opt/deepseek-harness/src -type f \( -name '*.ts' -o -name '*.tsx' \) -delete; fi \
-    && target="$(node -p '`${process.platform}-${process.arch}`')" \
-    && find /opt/deepseek-harness/node_modules -type d -name node-pty -exec sh -c ' \
-      target="$1"; shift; \
-      for dir in "$@"; do \
-        rm -rf "$dir/third_party/conpty"; \
-        if [ -d "$dir/prebuilds" ]; then \
-          find "$dir/prebuilds" -mindepth 1 -maxdepth 1 -type d ! -name "$target" -exec rm -rf {} +; \
-          find "$dir/prebuilds" -type f -name "*.pdb" -delete; \
-        fi; \
-      done' _ "$target" {} +
+    && node --input-type=module -e "import { readdirSync, rmSync } from 'node:fs'; import { createRequire } from 'node:module'; import { dirname, join } from 'node:path'; const target = process.platform + '-' + process.arch; const prunePty = (dir) => { for (const entry of readdirSync(dir, { withFileTypes: true })) { if (!entry.isDirectory()) continue; const full = join(dir, entry.name); if (entry.name === 'node-pty') { rmSync(join(full, 'third_party', 'conpty'), { recursive: true, force: true }); try { for (const sub of readdirSync(join(full, 'prebuilds'), { withFileTypes: true })) { if (!sub.isDirectory()) continue; const subDir = join(full, 'prebuilds', sub.name); if (sub.name !== target) rmSync(subDir, { recursive: true, force: true }); else for (const f of readdirSync(subDir)) if (f.endsWith('.pdb')) rmSync(join(subDir, f), { force: true }); } } catch {} } else if (entry.name === 'node_modules' || entry.name.startsWith('@')) { prunePty(full); } else { try { prunePty(join(full, 'node_modules')); } catch {} } } }; prunePty('/opt/deepseek-harness/node_modules'); const rootReq = createRequire('/opt/deepseek-harness/package.json'); const webReq = createRequire(rootReq.resolve('@deepseek-ai/dsh-web-app/package.json')); const webDist = join(dirname(webReq.resolve('@deepseek-ai/dsh-web-frontend/package.json')), 'dist'); rmSync(join(webDist, 'preview.html'), { force: true }); rmSync(join(webDist, 'preview'), { recursive: true, force: true });"
 
 FROM ${NODE_IMAGE} AS runtime
 
@@ -107,9 +98,6 @@ ENV NODE_ENV=production \
     DSH_HOME=/data/dsh \
     DSH_AGENTS_HOME=/data/agents \
     DSH_WEB_PORT=3080 \
-    DSH_WEB_HOST= \
-    DSH_PUBLIC_URL= \
-    DSH_TRUSTED_HOSTS= \
     PNPM_HOME=/pnpm \
     PATH=/pnpm:$PATH
 
@@ -143,7 +131,8 @@ RUN chmod +x /opt/deepseek-harness/lib/bin.js /usr/local/bin/dsh-entrypoint.sh \
     && DSH_HOME=/tmp/dsh-smoke/home DSH_AGENTS_HOME=/tmp/dsh-smoke/agents dsh --version \
     && DSH_HOME=/tmp/dsh-smoke/home DSH_AGENTS_HOME=/tmp/dsh-smoke/agents dsh web --help >/dev/null \
     && DSH_HOME=/tmp/dsh-smoke/home DSH_AGENTS_HOME=/tmp/dsh-smoke/agents dsh web --dump-config >/dev/null \
-    && node --input-type=module -e "import { closeSync, existsSync, openSync } from 'node:fs'; import { createRequire } from 'node:module'; import { dirname, join } from 'node:path'; const rootReq = createRequire('/opt/deepseek-harness/package.json'); const webReq = createRequire(rootReq.resolve('@deepseek-ai/dsh-web-app/package.json')); if (!existsSync(join(dirname(webReq.resolve('@deepseek-ai/dsh-web-frontend/package.json')), 'dist', 'index.html'))) throw new Error('missing web dist'); const sandboxReq = createRequire(rootReq.resolve('@deepseek-ai/dsh-sandbox-local/package.json')); const { launcherPath } = await import(sandboxReq.resolve('@deepseek-ai/node-addon-system/landlock-run')); if (!existsSync(launcherPath())) throw new Error('missing landlock-run'); const { tryLockExclusive } = await import(sandboxReq.resolve('@deepseek-ai/node-addon-system/flock')); const fd = openSync('/tmp/dsh-smoke/lock', 'w'); try { await tryLockExclusive(fd); } finally { closeSync(fd); }" \
+    && DSH_HOME=/tmp/dsh-smoke/home DSH_AGENTS_HOME=/tmp/dsh-smoke/agents /usr/local/bin/dsh-entrypoint.sh web --help >/dev/null \
+    && node --input-type=module -e "import { closeSync, existsSync, openSync } from 'node:fs'; import { createRequire } from 'node:module'; import { dirname, join } from 'node:path'; const rootReq = createRequire('/opt/deepseek-harness/package.json'); const webReq = createRequire(rootReq.resolve('@deepseek-ai/dsh-web-app/package.json')); if (!existsSync(join(dirname(webReq.resolve('@deepseek-ai/dsh-web-frontend/package.json')), 'dist', 'index.html'))) throw new Error('missing web dist'); const baseReq = createRequire(rootReq.resolve('@deepseek-ai/dsh-base/package.json')); const sandboxReq = createRequire(baseReq.resolve('@deepseek-ai/dsh-sandbox-local/package.json')); const { launcherPath } = await import(sandboxReq.resolve('@deepseek-ai/node-addon-system/landlock-run')); if (!existsSync(launcherPath())) throw new Error('missing landlock-run'); const { tryLockExclusive } = await import(sandboxReq.resolve('@deepseek-ai/node-addon-system/flock')); const fd = openSync('/tmp/dsh-smoke/lock', 'w'); try { await tryLockExclusive(fd); } finally { closeSync(fd); }" \
     && rm -rf /tmp/dsh-smoke
 
 WORKDIR /workspace
