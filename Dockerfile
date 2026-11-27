@@ -120,11 +120,11 @@ RUN --mount=type=cache,id=dsh-runtime-apt-cache-${TARGETARCH},target=/var/cache/
     && mkdir -p /pnpm /data/dsh /data/agents /workspace
 
 COPY --from=builder /usr/local/lib/node_modules/pnpm /usr/local/lib/node_modules/pnpm
-COPY --from=builder /usr/local/bin/pnpm /usr/local/bin/pnpm
 COPY --from=builder /opt/deepseek-harness /opt/deepseek-harness
 COPY docker/entrypoint.sh /usr/local/bin/dsh-entrypoint.sh
 
-RUN chmod +x /opt/deepseek-harness/lib/bin.js /usr/local/bin/dsh-entrypoint.sh \
+RUN node -e "const fs=require('node:fs'),p=require('node:path'),m=require('/usr/local/lib/node_modules/pnpm/package.json');const b=typeof m.bin==='string'?m.bin:m.bin.pnpm;const t=p.resolve('/usr/local/lib/node_modules/pnpm',b);fs.chmodSync(t,0o755);fs.rmSync('/usr/local/bin/pnpm',{force:true});fs.symlinkSync(t,'/usr/local/bin/pnpm')" \
+    && chmod +x /opt/deepseek-harness/lib/bin.js /usr/local/bin/dsh-entrypoint.sh \
     && ln -sf /opt/deepseek-harness/lib/bin.js /usr/local/bin/dsh \
     && mkdir -p /tmp/dsh-smoke/home /tmp/dsh-smoke/agents \
     && pnpm --version >/dev/null \
