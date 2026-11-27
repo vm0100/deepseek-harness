@@ -1,6 +1,23 @@
 when:
   - event: manual
 
+clone:
+  - name: clone
+    image: woodpeckerci/plugin-git
+    environment:
+      HTTP_PROXY:
+        from_secret: http_proxy
+      http_proxy:
+        from_secret: http_proxy
+      HTTPS_PROXY:
+        from_secret: https_proxy
+      https_proxy:
+        from_secret: https_proxy
+      NO_PROXY:
+        from_secret: no_proxy
+      no_proxy:
+        from_secret: no_proxy
+
 steps:
   - name: build-docker-image
     image: docker:24-cli
@@ -8,6 +25,12 @@ steps:
       - /var/run/docker.sock:/var/run/docker.sock
     environment:
       DOCKER_BUILDKIT: "1"
+      HTTP_PROXY:
+        from_secret: http_proxy
+      HTTPS_PROXY:
+        from_secret: https_proxy
+      NO_PROXY:
+        from_secret: no_proxy
     commands:
       - |
         set -eu
