@@ -1,7 +1,7 @@
 #!/bin/sh
 set -eu
 
-BIN="/opt/deepseek-harness/apps/cli/lib/bin.js"
+BIN="/opt/deepseek-harness/lib/bin.js"
 
 if [ "$#" -eq 0 ]; then
   set -- web
@@ -40,25 +40,49 @@ if [ "$1" = "web" ]; then
   has_port=0
   has_no_open=0
   has_public_url=0
+  is_inspect=0
+  expect_host=0
+  expect_port=0
+  effective_host=""
+  effective_port=""
 
   for arg in "$@"; do
+    if [ "$expect_host" -eq 1 ]; then
+      effective_host="$arg"
+      expect_host=0
+      continue
+    fi
+    if [ "$expect_port" -eq 1 ]; then
+      effective_port="$arg"
+      expect_port=0
+      continue
+    fi
     case "$arg" in
-      --host|--host=*) has_host=1 ;;
-      --port|--port=*) has_port=1 ;;
+      -h|--help|--dump-config|--dump-config-schema|--dump-default-config)
+        is_inspect=1
+        ;;
+      --host) has_host=1; expect_host=1 ;;
+      --host=*) has_host=1; effective_host="${arg#--host=}" ;;
+      --port) has_port=1; expect_port=1 ;;
+      --port=*) has_port=1; effective_port="${arg#--port=}" ;;
       --no-open) has_no_open=1 ;;
       --public-url|--public-url=*) has_public_url=1 ;;
     esac
   done
 
-  user_count="$#"
+  if [ "$is_inspect" -eq 1 ]; then
+    exec node "$BIN" web "$@"
+  fi
 
   if [ "$has_host" -eq 0 ]; then
     bind_host="$(resolve_container_ipv4)"
+    effective_host="$bind_host"
     set -- "$@" --host "$bind_host"
   fi
 
   if [ "$has_port" -eq 0 ]; then
-    set -- "$@" --port "${DSH_WEB_PORT:-3080}"
+    effective_port="${DSH_WEB_PORT:-3080}"
+    set -- "$@" --port "$effective_port"
   fi
 
   if [ "$has_no_open" -eq 0 ]; then
@@ -82,14 +106,8 @@ if [ "$1" = "web" ]; then
     IFS="$OLD_IFS"
   fi
 
-  if [ "$user_count" -gt 0 ]; then
-    i=0
-    while [ "$i" -lt "$user_count" ]; do
-      first="$1"
-      shift
-      set -- "$@" "$first"
-      i=$((i + 1))
-    done
+  if [ -n "$effective_host" ] && [ -n "$effective_port" ]; then
+    printf '%s %s\n' "$effective_host" "$effective_port" > /tmp/dsh-web-listen
   fi
 
   exec node "$BIN" web "$@"

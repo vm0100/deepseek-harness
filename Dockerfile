@@ -1,4 +1,31 @@
-FROM node:24-bookworm-slim AS builder
+# syntax=docker/dockerfile:1
+ARG NODE_IMAGE=node:24.22.3-bookworm-slim
+ARG PNPM_VERSION=11.28.5
+
+FROM --platform=$BUILDPLATFORM ${NODE_IMAGE} AS manifests
+
+WORKDIR /src
+COPY . .
+
+RUN mkdir -p /manifests \
+    && find . -maxdepth 5 -type f -name package.json \
+      -not -path './node_modules/*' \
+      -not -path './*/node_modules/*' \
+      -not -path '*/tests/*' \
+      -not -path '*/fixtures/*' \
+      -exec cp --parents -t /manifests {} + \
+    && cp --parents \
+      pnpm-lock.yaml \
+      pnpm-workspace.yaml \
+      scripts/install-lefthook.mjs \
+      packages/subprocess/subprocess-local/scripts/ensure-spawn-helper.mjs \
+      /manifests \
+    && cp -R patches /manifests/patches \
+    && find /manifests -depth -exec touch -d '@0' {} +
+
+FROM ${NODE_IMAGE} AS builder
+
+ARG TARGETARCH
 
 ENV CI=true \
     ELECTRON_SKIP_BINARY_DOWNLOAD=1 \
@@ -7,47 +34,63 @@ ENV CI=true \
     PNPM_HOME=/pnpm \
     PATH=/pnpm:$PATH
 
-RUN apt-get update && apt-get install -y --no-install-recommends \
+RUN --mount=type=cache,id=dsh-builder-apt-cache-${TARGETARCH},target=/var/cache/apt,sharing=locked \
+    --mount=type=cache,id=dsh-builder-apt-lists-${TARGETARCH},target=/var/lib/apt/lists,sharing=locked \
+    rm -f /etc/apt/apt.conf.d/docker-clean \
+    && apt-get update && apt-get install -y --no-install-recommends \
       build-essential \
       ca-certificates \
       git \
       musl-tools \
-      python3 \
-    && rm -rf /var/lib/apt/lists/* \
-    && npm install -g pnpm@11.28.5
+      python3
 
-WORKDIR /opt/deepseek-harness
+ARG PNPM_VERSION
+
+RUN --mount=type=cache,id=dsh-npm-cache,target=/root/.npm \
+    npm install -g "pnpm@${PNPM_VERSION}"
+
+WORKDIR /src
+
+COPY --from=manifests /manifests/ ./
+
+RUN --mount=type=cache,id=dsh-pnpm-store,target=/root/.local/share/pnpm/store \
+    pnpm install --frozen-lockfile
 
 COPY . .
 
-RUN --mount=type=cache,id=dsh-pnpm-store,target=/root/.local/share/pnpm/store \
-    pnpm install --frozen-lockfile \
-    && pnpm run build:artifacts \
-    && pnpm --filter @deepseek-ai/node-addon-system-workspace run build:native \
-    && pnpm prune --prod \
-    && rm -rf \
-      .git \
-      .github \
-      .agents \
-      .claude \
-      docs \
-      website \
-      benchmarks \
-      snapshots \
-      python \
-      apps/desktop \
-      apps/desktop-host \
-      apps/desktop-publisher \
-      apps/plugin-market-generator \
-      native/system/.release \
-    && find packages apps vendor native -type d -name tests -prune -exec rm -rf {} + \
-    && find . -type f -name '*.tsbuildinfo' -delete \
-    && find node_modules -xtype l -delete \
-    && DSH_HOME=/tmp/dsh-smoke node apps/cli/lib/bin.js --version \
-    && DSH_HOME=/tmp/dsh-smoke node apps/cli/lib/bin.js web --help >/dev/null \
-    && rm -rf /tmp/dsh-smoke
+RUN pnpm run build:artifacts \
+    && pnpm --filter @deepseek-ai/node-addon-system-workspace run build:native
 
-FROM node:24-bookworm-slim AS runtime
+RUN --mount=type=cache,id=dsh-pnpm-store,target=/root/.local/share/pnpm/store \
+    pnpm --filter @deepseek-ai/dsh deploy --prod --prefer-offline \
+      --config.allow-unused-patches=true \
+      --config.node-linker=hoisted \
+      --config.pnpmfile=/src/scripts/python-runtime-deploy.pnpmfile.mjs \
+      --config.link-workspace-packages=true \
+      --config.hoist-workspace-packages=false \
+      /opt/deepseek-harness \
+    && pnpm exec tsx -e "import { deduplicateStagedWorkspacePackages, materializeStagedLinks } from './scripts/build-exe-for-python-sdk-staging.ts'; import { verifyStagedDependencies } from './scripts/executable-packaging.ts'; await materializeStagedLinks('/opt/deepseek-harness'); await deduplicateStagedWorkspacePackages('/opt/deepseek-harness', '/opt/deepseek-harness'); await verifyStagedDependencies('/opt/deepseek-harness');" \
+    && find /opt/deepseek-harness -not -path '*/assets/*' -type f \( -name '*.map' -o -name '*.d.ts' -o -name '*.d.mts' -o -name '*.d.cts' -o -name '*.tsbuildinfo' \) -delete \
+    && find /opt/deepseek-harness/node_modules -not -path '*/assets/*' -not -path '/opt/deepseek-harness/node_modules/@deepseek-ai/*' -type f \( -name 'README*.md' -o -name 'CHANGELOG*.md' -o -name 'HISTORY*.md' \) -delete \
+    && find /opt/deepseek-harness/node_modules/@deepseek-ai -not -path '*/assets/*' -type f \( -name 'CHANGELOG*.md' -o -name 'HISTORY*.md' -o -name 'README.i18n.yaml' \) -delete \
+    && find /opt/deepseek-harness/node_modules/@deepseek-ai -maxdepth 2 -type d -name tests -prune -exec rm -rf {} + \
+    && find /opt/deepseek-harness/node_modules/@deepseek-ai -path '*/src/*' -type f \( -name '*.ts' -o -name '*.tsx' \) -delete \
+    && rm -rf /opt/deepseek-harness/tests /opt/deepseek-harness/node_modules/.modules.yaml /opt/deepseek-harness/node_modules/.pnpm-workspace-state-v1.json \
+    && if [ -d /opt/deepseek-harness/src ]; then find /opt/deepseek-harness/src -type f \( -name '*.ts' -o -name '*.tsx' \) -delete; fi \
+    && target="$(node -p '`${process.platform}-${process.arch}`')" \
+    && find /opt/deepseek-harness/node_modules -type d -name node-pty -exec sh -c ' \
+      target="$1"; shift; \
+      for dir in "$@"; do \
+        rm -rf "$dir/third_party/conpty"; \
+        if [ -d "$dir/prebuilds" ]; then \
+          find "$dir/prebuilds" -mindepth 1 -maxdepth 1 -type d ! -name "$target" -exec rm -rf {} +; \
+          find "$dir/prebuilds" -type f -name "*.pdb" -delete; \
+        fi; \
+      done' _ "$target" {} +
+
+FROM ${NODE_IMAGE} AS runtime
+
+ARG TARGETARCH
 
 ENV NODE_ENV=production \
     DSH_HOME=/data/dsh \
@@ -59,31 +102,40 @@ ENV NODE_ENV=production \
     PNPM_HOME=/pnpm \
     PATH=/pnpm:$PATH
 
-RUN apt-get update && apt-get install -y --no-install-recommends \
+RUN --mount=type=cache,id=dsh-runtime-apt-cache-${TARGETARCH},target=/var/cache/apt,sharing=locked \
+    --mount=type=cache,id=dsh-runtime-apt-lists-${TARGETARCH},target=/var/lib/apt/lists,sharing=locked \
+    rm -f /etc/apt/apt.conf.d/docker-clean \
+    && apt-get update && apt-get install -y --no-install-recommends \
       bash \
       ca-certificates \
       curl \
       git \
       openssh-client \
       python3 \
-      ripgrep \
       tini \
-    && rm -rf /var/lib/apt/lists/* \
-    && npm install -g pnpm@11.28.5 \
-    && mkdir -p /data/dsh /data/agents /workspace
+    && mkdir -p /pnpm /data/dsh /data/agents /workspace
 
+COPY --from=builder /usr/local/lib/node_modules/pnpm /usr/local/lib/node_modules/pnpm
+COPY --from=builder /usr/local/bin/pnpm /usr/local/bin/pnpm
 COPY --from=builder /opt/deepseek-harness /opt/deepseek-harness
 COPY docker/entrypoint.sh /usr/local/bin/dsh-entrypoint.sh
 
-RUN chmod +x /opt/deepseek-harness/apps/cli/lib/bin.js /usr/local/bin/dsh-entrypoint.sh \
-    && ln -s /opt/deepseek-harness/apps/cli/lib/bin.js /usr/local/bin/dsh
+RUN chmod +x /opt/deepseek-harness/lib/bin.js /usr/local/bin/dsh-entrypoint.sh \
+    && ln -sf /opt/deepseek-harness/lib/bin.js /usr/local/bin/dsh \
+    && mkdir -p /tmp/dsh-smoke/home /tmp/dsh-smoke/agents \
+    && pnpm --version >/dev/null \
+    && DSH_HOME=/tmp/dsh-smoke/home DSH_AGENTS_HOME=/tmp/dsh-smoke/agents dsh --version \
+    && DSH_HOME=/tmp/dsh-smoke/home DSH_AGENTS_HOME=/tmp/dsh-smoke/agents dsh web --help >/dev/null \
+    && DSH_HOME=/tmp/dsh-smoke/home DSH_AGENTS_HOME=/tmp/dsh-smoke/agents dsh web --dump-config >/dev/null \
+    && node --input-type=module -e "import { closeSync, existsSync, openSync } from 'node:fs'; import { createRequire } from 'node:module'; import { dirname, join } from 'node:path'; const rootReq = createRequire('/opt/deepseek-harness/package.json'); const webReq = createRequire(rootReq.resolve('@deepseek-ai/dsh-web-app/package.json')); if (!existsSync(join(dirname(webReq.resolve('@deepseek-ai/dsh-web-frontend/package.json')), 'dist', 'index.html'))) throw new Error('missing web dist'); const sandboxReq = createRequire(rootReq.resolve('@deepseek-ai/dsh-sandbox-local/package.json')); const { launcherPath } = await import(sandboxReq.resolve('@deepseek-ai/node-addon-system/landlock-run')); if (!existsSync(launcherPath())) throw new Error('missing landlock-run'); const { tryLockExclusive } = await import(sandboxReq.resolve('@deepseek-ai/node-addon-system/flock')); const fd = openSync('/tmp/dsh-smoke/lock', 'w'); try { await tryLockExclusive(fd); } finally { closeSync(fd); }" \
+    && rm -rf /tmp/dsh-smoke
 
 WORKDIR /workspace
 
 EXPOSE 3080
 
 HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
-  CMD node -e "const net=require('node:net'),os=require('node:os');let h=process.env.DSH_WEB_HOST;if(!h){for(const ifs of Object.values(os.networkInterfaces())){for(const i of ifs||[]){if(i.family==='IPv4'&&!i.internal){h=i.address;break}}if(h)break}}const s=net.createConnection({host:h||'127.0.0.1',port:Number(process.env.DSH_WEB_PORT||3080)});s.setTimeout(3000);s.on('connect',()=>{s.end();process.exit(0)});s.on('error',()=>process.exit(1));s.on('timeout',()=>{s.destroy();process.exit(1)})"
+  CMD node -e "const fs=require('node:fs'),net=require('node:net'),os=require('node:os');let h=process.env.DSH_WEB_HOST,p=Number(process.env.DSH_WEB_PORT||3080);try{const [rh,rp]=fs.readFileSync('/tmp/dsh-web-listen','utf8').trim().split(/\s+/);if(rh)h=rh;if(rp)p=Number(rp)}catch{}if(!h){for(const ifs of Object.values(os.networkInterfaces())){for(const i of ifs||[]){if(i.family==='IPv4'&&!i.internal){h=i.address;break}}if(h)break}}const s=net.createConnection({host:h||'127.0.0.1',port:p});s.setTimeout(3000);s.on('connect',()=>{s.end();process.exit(0)});s.on('error',()=>process.exit(1));s.on('timeout',()=>{s.destroy();process.exit(1)})"
 
 ENTRYPOINT ["/usr/bin/tini", "--", "/usr/local/bin/dsh-entrypoint.sh"]
 CMD ["web"]

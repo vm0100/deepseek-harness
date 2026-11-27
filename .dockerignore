@@ -5,6 +5,18 @@
 .vscode
 .idea
 .DS_Store
+docs
+snapshots
+website/*
+!website/package.json
+benchmarks/*
+!benchmarks/package.json
+python/*
+!python/sdk-runtime
+python/sdk-runtime/*
+!python/sdk-runtime/package.json
+apps/desktop-publisher/*
+!apps/desktop-publisher/package.json
 node_modules
 **/node_modules
 .pnpm-store
@@ -35,5 +47,7 @@ __pycache__
 native/system/.release
 native/system/test/bin
 pnpm-debug.log
+data
+workspace
 docker-compose.yml
 .woodpecker.yml

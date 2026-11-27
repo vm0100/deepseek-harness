@@ -12,10 +12,53 @@ steps:
       - |
         set -eu
         IMAGE="$${IMAGE_NAME:-deepseek-harness}"
+        PLATFORMS="$${DOCKER_PLATFORM:-linux/amd64}"
+        PUSH="$${IMAGE_PUSH:-false}"
         SHORT_SHA=$(printf '%s' "$$CI_COMMIT_SHA" | cut -c1-7)
-        set -- -t "$${IMAGE}:latest" -t "$${IMAGE}:$${SHORT_SHA}"
+        CREATED=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+        set -- \
+          -t "$${IMAGE}:latest" \
+          -t "$${IMAGE}:$${SHORT_SHA}" \
+          --label "org.opencontainers.image.revision=$${CI_COMMIT_SHA}" \
+          --label "org.opencontainers.image.created=$${CREATED}"
         if [ -n "$${CI_COMMIT_TAG:-}" ]; then
           set -- "$$@" -t "$${IMAGE}:$${CI_COMMIT_TAG}"
         fi
-        docker build --platform linux/amd64 "$$@" .
-        docker images "$${IMAGE}"
+        if [ -n "$${NODE_IMAGE:-}" ]; then
+          set -- "$$@" --build-arg "NODE_IMAGE=$${NODE_IMAGE}"
+        fi
+        if [ -n "$${PNPM_VERSION:-}" ]; then
+          set -- "$$@" --build-arg "PNPM_VERSION=$${PNPM_VERSION}"
+        fi
+        if [ "$$PUSH" = "true" ]; then
+          if [ -n "$${REGISTRY_USERNAME:-}" ] && [ -n "$${REGISTRY_PASSWORD:-}" ]; then
+            if [ -n "$${REGISTRY_HOST:-}" ]; then
+              printf '%s' "$$REGISTRY_PASSWORD" | docker login "$$REGISTRY_HOST" -u "$$REGISTRY_USERNAME" --password-stdin
+            else
+              printf '%s' "$$REGISTRY_PASSWORD" | docker login -u "$$REGISTRY_USERNAME" --password-stdin
+            fi
+          fi
+          BUILDER="$${BUILDX_BUILDER:-dsh-builder}"
+          if ! docker buildx inspect "$$BUILDER" >/dev/null 2>&1; then
+            docker buildx create --name "$$BUILDER" --driver docker-container >/dev/null
+          fi
+          set -- "$$@" --build-arg BUILDKIT_INLINE_CACHE=1
+          if [ -n "$${IMAGE_CACHE_REF:-}" ]; then
+            set -- "$$@" \
+              --cache-from "type=registry,ref=$${IMAGE_CACHE_REF}" \
+              --cache-to "type=registry,ref=$${IMAGE_CACHE_REF},mode=max"
+          fi
+          docker buildx build --builder "$$BUILDER" --platform "$$PLATFORMS" --push "$$@" .
+        else
+          case "$$PLATFORMS" in
+            *,*)
+              echo "error: multi-platform DOCKER_PLATFORM=$$PLATFORMS requires IMAGE_PUSH=true" >&2
+              exit 1
+              ;;
+          esac
+          if [ -n "$${IMAGE_CACHE_REF:-}" ]; then
+            set -- "$$@" --cache-from "$${IMAGE_CACHE_REF}"
+          fi
+          docker build --platform "$$PLATFORMS" "$$@" .
+          docker images "$${IMAGE}"
+        fi

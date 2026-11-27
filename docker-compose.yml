@@ -1,17 +1,20 @@
 services:
   deepseek-harness:
-    image: deepseek-harness:latest
+    image: ${DSH_IMAGE:-deepseek-harness:latest}
     build:
       context: .
       dockerfile: Dockerfile
     container_name: deepseek-harness
     restart: unless-stopped
+    stop_grace_period: 30s
     ports:
-      - "3080:3080"
+      - "${DSH_BIND_ADDR:-127.0.0.1}:${DSH_WEB_PORT:-3080}:${DSH_WEB_PORT:-3080}"
     environment:
       TZ: Asia/Shanghai
       DEEPSEEK_API_KEY: ${DEEPSEEK_API_KEY:-}
-      DSH_WEB_PORT: 3080
+      DEEPSEEK_BASE_URL: ${DEEPSEEK_BASE_URL:-}
+      DSH_WEB_HOST: ${DSH_WEB_HOST:-}
+      DSH_WEB_PORT: ${DSH_WEB_PORT:-3080}
       DSH_TRUSTED_HOSTS: ${DSH_TRUSTED_HOSTS:-localhost,127.0.0.1}
       DSH_PUBLIC_URL: ${DSH_PUBLIC_URL:-}
     volumes:
