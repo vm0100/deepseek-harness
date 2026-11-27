@@ -60,7 +60,7 @@ WORKDIR /src
 
 COPY --from=manifests /manifests/ ./
 
-RUN --mount=type=cache,id=dsh-pnpm-store,target=/root/.local/share/pnpm/store \
+RUN --mount=type=cache,id=dsh-pnpm-store,target=/pnpm/store \
     pnpm install --frozen-lockfile ${NPM_REGISTRY:+--config.registry="${NPM_REGISTRY}"}
 
 COPY . .
@@ -70,7 +70,7 @@ ARG DSH_CLIENT_COMMIT_HASH=0000000
 RUN DSH_CLIENT_COMMIT_HASH="${DSH_CLIENT_COMMIT_HASH}" pnpm run build:artifacts \
     && pnpm --filter @deepseek-ai/node-addon-system-workspace run build:native
 
-RUN --mount=type=cache,id=dsh-pnpm-store,target=/root/.local/share/pnpm/store \
+RUN --mount=type=cache,id=dsh-pnpm-store,target=/pnpm/store \
     pnpm --filter @deepseek-ai/dsh deploy --prod --prefer-offline \
       ${NPM_REGISTRY:+--config.registry="${NPM_REGISTRY}"} \
       --config.allow-unused-patches=true \
@@ -79,7 +79,7 @@ RUN --mount=type=cache,id=dsh-pnpm-store,target=/root/.local/share/pnpm/store \
       --config.link-workspace-packages=true \
       --config.hoist-workspace-packages=false \
       /opt/deepseek-harness \
-    && pnpm exec tsx -e "import { deduplicateStagedWorkspacePackages, materializeStagedLinks } from './scripts/build-exe-for-python-sdk-staging.ts'; import { verifyStagedDependencies } from './scripts/executable-packaging.ts'; await materializeStagedLinks('/opt/deepseek-harness'); await deduplicateStagedWorkspacePackages('/opt/deepseek-harness', '/opt/deepseek-harness'); await verifyStagedDependencies('/opt/deepseek-harness');" \
+    && node --input-type=module -e "import { deduplicateStagedWorkspacePackages, materializeStagedLinks } from './scripts/build-exe-for-python-sdk-staging.ts'; import { verifyStagedDependencies } from './scripts/executable-packaging.ts'; await materializeStagedLinks('/opt/deepseek-harness'); await deduplicateStagedWorkspacePackages('/opt/deepseek-harness', '/opt/deepseek-harness'); await verifyStagedDependencies('/opt/deepseek-harness');" \
     && find /opt/deepseek-harness -not -path '*/assets/*' -type f \( -name '*.map' -o -name '*.d.ts' -o -name '*.d.mts' -o -name '*.d.cts' -o -name '*.tsbuildinfo' \) -delete \
     && find /opt/deepseek-harness/node_modules -not -path '*/assets/*' -not -path '/opt/deepseek-harness/node_modules/@deepseek-ai/*' -type f \( -name 'README*.md' -o -name 'CHANGELOG*.md' -o -name 'HISTORY*.md' \) -delete \
     && find /opt/deepseek-harness/node_modules/@deepseek-ai -not -path '*/assets/*' -type f \( -name 'CHANGELOG*.md' -o -name 'HISTORY*.md' -o -name 'README.i18n.yaml' \) -delete \
