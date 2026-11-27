@@ -65,7 +65,9 @@ RUN --mount=type=cache,id=dsh-pnpm-store,target=/root/.local/share/pnpm/store \
 
 COPY . .
 
-RUN pnpm run build:artifacts \
+ARG DSH_CLIENT_COMMIT_HASH=0000000
+
+RUN DSH_CLIENT_COMMIT_HASH="${DSH_CLIENT_COMMIT_HASH}" pnpm run build:artifacts \
     && pnpm --filter @deepseek-ai/node-addon-system-workspace run build:native
 
 RUN --mount=type=cache,id=dsh-pnpm-store,target=/root/.local/share/pnpm/store \

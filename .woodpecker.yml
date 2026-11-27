@@ -42,6 +42,7 @@ steps:
         set -- \
           -t "$${IMAGE}:latest" \
           -t "$${IMAGE}:$${SHORT_SHA}" \
+          --build-arg "DSH_CLIENT_COMMIT_HASH=$${CI_COMMIT_SHA}" \
           --label "org.opencontainers.image.revision=$${CI_COMMIT_SHA}" \
           --label "org.opencontainers.image.created=$${CREATED}"
         if [ -n "$${CI_COMMIT_TAG:-}" ]; then
