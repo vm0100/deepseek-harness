@@ -26,6 +26,7 @@ RUN mkdir -p /manifests \
 FROM ${NODE_IMAGE} AS builder
 
 ARG TARGETARCH
+ARG APT_MIRROR=
 
 ENV CI=true \
     ELECTRON_SKIP_BINARY_DOWNLOAD=1 \
@@ -37,6 +38,11 @@ ENV CI=true \
 RUN --mount=type=cache,id=dsh-builder-apt-cache-${TARGETARCH},target=/var/cache/apt,sharing=locked \
     --mount=type=cache,id=dsh-builder-apt-lists-${TARGETARCH},target=/var/lib/apt/lists,sharing=locked \
     rm -f /etc/apt/apt.conf.d/docker-clean \
+    && if [ -n "${APT_MIRROR}" ]; then \
+      for f in /etc/apt/sources.list /etc/apt/sources.list.d/debian.sources; do \
+        [ -f "$f" ] && sed -i "s|deb.debian.org|${APT_MIRROR}|g; s|security.debian.org|${APT_MIRROR}|g" "$f"; \
+      done; \
+    fi \
     && apt-get update && apt-get install -y --no-install-recommends \
       build-essential \
       ca-certificates \
@@ -45,16 +51,17 @@ RUN --mount=type=cache,id=dsh-builder-apt-cache-${TARGETARCH},target=/var/cache/
       python3
 
 ARG PNPM_VERSION
+ARG NPM_REGISTRY=
 
 RUN --mount=type=cache,id=dsh-npm-cache,target=/root/.npm \
-    npm install -g "pnpm@${PNPM_VERSION}"
+    npm install -g ${NPM_REGISTRY:+--registry="${NPM_REGISTRY}"} "pnpm@${PNPM_VERSION}"
 
 WORKDIR /src
 
 COPY --from=manifests /manifests/ ./
 
 RUN --mount=type=cache,id=dsh-pnpm-store,target=/root/.local/share/pnpm/store \
-    pnpm install --frozen-lockfile
+    pnpm install --frozen-lockfile ${NPM_REGISTRY:+--config.registry="${NPM_REGISTRY}"}
 
 COPY . .
 
@@ -63,6 +70,7 @@ RUN pnpm run build:artifacts \
 
 RUN --mount=type=cache,id=dsh-pnpm-store,target=/root/.local/share/pnpm/store \
     pnpm --filter @deepseek-ai/dsh deploy --prod --prefer-offline \
+      ${NPM_REGISTRY:+--config.registry="${NPM_REGISTRY}"} \
       --config.allow-unused-patches=true \
       --config.node-linker=hoisted \
       --config.pnpmfile=/src/scripts/python-runtime-deploy.pnpmfile.mjs \
@@ -91,6 +99,7 @@ RUN --mount=type=cache,id=dsh-pnpm-store,target=/root/.local/share/pnpm/store \
 FROM ${NODE_IMAGE} AS runtime
 
 ARG TARGETARCH
+ARG APT_MIRROR=
 
 ENV NODE_ENV=production \
     DSH_HOME=/data/dsh \
@@ -105,6 +114,11 @@ ENV NODE_ENV=production \
 RUN --mount=type=cache,id=dsh-runtime-apt-cache-${TARGETARCH},target=/var/cache/apt,sharing=locked \
     --mount=type=cache,id=dsh-runtime-apt-lists-${TARGETARCH},target=/var/lib/apt/lists,sharing=locked \
     rm -f /etc/apt/apt.conf.d/docker-clean \
+    && if [ -n "${APT_MIRROR}" ]; then \
+      for f in /etc/apt/sources.list /etc/apt/sources.list.d/debian.sources; do \
+        [ -f "$f" ] && sed -i "s|deb.debian.org|${APT_MIRROR}|g; s|security.debian.org|${APT_MIRROR}|g" "$f"; \
+      done; \
+    fi \
     && apt-get update && apt-get install -y --no-install-recommends \
       bash \
       ca-certificates \
