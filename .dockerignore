@@ -9,6 +9,7 @@ docs
 snapshots
 website/*
 !website/package.json
+!website/docs.ts
 benchmarks/*
 !benchmarks/package.json
 python/*
